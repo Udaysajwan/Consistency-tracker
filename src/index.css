@@ -175,7 +175,31 @@ h1 em { color: var(--accent); font-weight: 400; }
 .google-button:disabled { cursor: not-allowed; opacity: 0.58; }
 .google-icon { width: 18px; height: 18px; }
 .button-arrow { margin-left: auto; padding-right: 14px; color: #858575; font-size: 16px; }
-.privacy-note { margin: 23px 0 0; color: var(--muted); font-size: 11px; }
+.auth-divider { display: flex; align-items: center; gap: 12px; margin: 20px 0 15px; color: var(--muted); font-size: 9px; letter-spacing: 1.3px; }
+.auth-divider::before, .auth-divider::after { height: 1px; flex: 1; background: var(--line); content: ""; }
+.auth-form { display: grid; gap: 12px; text-align: left; }
+.auth-form .form-field { gap: 6px; font-size: 11px; }
+.auth-form .form-field input { min-height: 46px; }
+.email-auth-button {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 2px;
+  border: 1px solid #6f8065;
+  color: #f8f5e9;
+  background: #53644c;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 160ms ease, transform 160ms ease;
+}
+.email-auth-button:hover:not(:disabled) { background: #465840; transform: translateY(-1px); }
+.email-auth-button:focus-visible, .auth-mode-switch button:focus-visible { outline: 2px solid #718466; outline-offset: 3px; }
+.email-auth-button:disabled { cursor: not-allowed; opacity: 0.58; }
+.auth-mode-switch { margin: 14px 0 0; color: var(--muted); font-size: 11px; }
+.auth-mode-switch button { margin-left: 5px; padding: 6px 3px; border: 0; color: var(--accent); background: transparent; cursor: pointer; font: inherit; font-weight: 650; }
+.auth-mode-switch button:disabled { cursor: not-allowed; opacity: 0.58; }
+.privacy-note { margin: 16px 0 0; color: var(--muted); font-size: 11px; }
 .privacy-note span { padding-right: 4px; color: var(--accent); font-size: 13px; }
 .config-notice, .error-message { margin: 15px 0 0; font-size: 12px; line-height: 1.55; }
 .config-notice { color: #806b45; }

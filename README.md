@@ -1,15 +1,15 @@
 # Stillpoint — Progress and consistency tracker
 
 A mobile-first study library for keeping track of subjects, study days, and progress.
-The tracker includes Firebase Google sign-in, a Firestore-backed bookshelf, journal,
-streaks, chapters, a month-by-month activity heatmap, and offline-ready PWA support.
+The tracker includes Firebase Google and email/password authentication, a Firestore-backed
+bookshelf, journal, streaks, chapters, a month-by-month activity heatmap, and offline-ready PWA support.
 The app opens in dark mode; light mode is available from the header.
 
 ## Run locally and set up Firebase
 
 1. Install Node.js 20.19+ or 22.12+.
 2. Create a Firebase project at [Firebase Console](https://console.firebase.google.com/).
-3. In **Authentication → Sign-in method**, enable **Google**.
+3. In **Authentication → Sign-in method**, enable **Google** and **Email/Password**.
 4. In **Authentication → Settings → Authorized domains**, ensure `localhost` is listed.
 5. In **Firestore Database**, create a database.
 6. In **Firestore Database → Rules**, publish the rules in [`firestore.rules`](./firestore.rules).
@@ -24,8 +24,8 @@ The app opens in dark mode; light mode is available from the header.
    npm run dev
    ```
 
-10. Open the local URL printed by Vite, sign in with Google, add a book, then reload
-    and confirm it remains on your shelf.
+10. Open the local URL printed by Vite, create an account with email/password or
+    sign in with Google, add a book, then reload and confirm it remains on your shelf.
 
 Firestore stores books at `users/{uid}/books/{bookId}` and journal entries at
 `users/{uid}/books/{bookId}/entries/{YYYY-MM-DD}`. The local calendar date is the
@@ -59,8 +59,8 @@ Deployment requires an account with access to that project.
 
 1. Install the Firebase CLI: `npm install -g firebase-tools`.
 2. Authenticate: `firebase login`.
-3. Ensure Google sign-in is enabled and add the Hosting domain to the Firebase
-   Authentication authorized domains.
+3. Ensure Google and Email/Password sign-in are enabled and add the Hosting domain
+   to the Firebase Authentication authorized domains.
 4. Build and deploy the app plus owner-only Firestore rules:
 
    ```sh
@@ -75,7 +75,7 @@ file local and rebuild after changing them.
 
 ## Delivery stages
 
-1. Setup and Google sign-in — complete
+1. Setup and Google/email sign-in — complete
 2. Bookshelf and book creation — complete
 3. Journal entries and streak calculations — complete
 4. Chapters, heatmap, and book animations — complete

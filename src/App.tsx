@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  createUserWithEmailAndPassword,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithEmailAndPassword,
   signOut,
   type User,
 } from "firebase/auth";
@@ -77,11 +79,53 @@ type Chapter = {
   status: ChapterStatus;
 };
 
+type AuthMode = "sign-in" | "create-account";
+
+function emailAuthErrorMessage(error: unknown, mode: AuthMode) {
+  const code =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+      ? error.code
+      : "";
+
+  switch (code) {
+    case "auth/email-already-in-use":
+      return "An account already uses this email. Try signing in instead.";
+    case "auth/invalid-email":
+      return "Enter a valid email address.";
+    case "auth/weak-password":
+      return "Choose a password with at least 6 characters.";
+    case "auth/invalid-credential":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+      return "Email or password is incorrect. Check your details or create an account.";
+    case "auth/user-disabled":
+      return "This account has been disabled. Contact the site administrator.";
+    case "auth/operation-not-allowed":
+      return "Email/password sign-in is disabled. Enable it in Firebase Authentication settings.";
+    case "auth/unauthorized-domain":
+      return "This website isn't authorized for Firebase Authentication. Add its domain in Firebase settings.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Please wait a moment and try again.";
+    case "auth/network-request-failed":
+      return "Couldn't reach Firebase. Check your connection and try again.";
+    default:
+      return mode === "create-account"
+        ? "We couldn't create your account. Please try again."
+        : "We couldn't sign you in. Please check your details and try again.";
+  }
+}
+
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(firebaseReady);
   const [signInLoading, setSignInLoading] = useState(false);
   const [error, setError] = useState("");
+  const [authMode, setAuthMode] = useState<AuthMode>("sign-in");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [darkMode, setDarkMode] = useState(true);
   const [books, setBooks] = useState<Book[]>([]);
   const [booksLoading, setBooksLoading] = useState(false);
@@ -168,6 +212,31 @@ function App() {
     } finally {
       setSignInLoading(false);
     }
+  }
+
+  async function handleEmailAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!auth) return;
+    setError("");
+    setSignInLoading(true);
+    try {
+      if (authMode === "create-account") {
+        await createUserWithEmailAndPassword(auth, email.trim(), password);
+      } else {
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+      }
+    } catch (authError) {
+      console.error("Email/password authentication failed:", authError);
+      setError(emailAuthErrorMessage(authError, authMode));
+    } finally {
+      setSignInLoading(false);
+    }
+  }
+
+  function switchAuthMode(mode: AuthMode) {
+    setAuthMode(mode);
+    setPassword("");
+    setError("");
   }
 
   async function handleSignOut() {
@@ -409,6 +478,55 @@ function App() {
               <span>{signInLoading ? "Connecting…" : "Continue with Google"}</span>
               <span className="button-arrow" aria-hidden="true">↗</span>
             </button>
+            <div className="auth-divider"><span>OR USE EMAIL</span></div>
+            <form className="auth-form" onSubmit={handleEmailAuth}>
+              <label className="form-field">
+                <span>Email</span>
+                <input
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                  disabled={!firebaseReady || signInLoading}
+                />
+              </label>
+              <label className="form-field">
+                <span>Password</span>
+                <input
+                  type="password"
+                  name="password"
+                  autoComplete={authMode === "create-account" ? "new-password" : "current-password"}
+                  minLength={authMode === "create-account" ? 6 : undefined}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                  disabled={!firebaseReady || signInLoading}
+                />
+              </label>
+              <button
+                className="email-auth-button"
+                type="submit"
+                disabled={!firebaseReady || signInLoading}
+              >
+                {signInLoading
+                  ? "Connecting…"
+                  : authMode === "create-account"
+                    ? "Create account"
+                    : "Sign in with email"}
+              </button>
+            </form>
+            <p className="auth-mode-switch">
+              {authMode === "create-account" ? "Already have an account?" : "New to Stillpoint?"}
+              <button
+                type="button"
+                onClick={() => switchAuthMode(authMode === "create-account" ? "sign-in" : "create-account")}
+                disabled={signInLoading}
+              >
+                {authMode === "create-account" ? "Sign in" : "Create account"}
+              </button>
+            </p>
             {!firebaseReady && (
               <p className="config-notice">
                 Add your Firebase settings to <code>.env.local</code> to enable
