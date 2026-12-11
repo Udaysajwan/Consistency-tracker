@@ -48,6 +48,7 @@ type Book = {
   totalDaysStudied: number;
   currentStreak: number;
   longestStreak: number;
+  completedChapters: number;
   createdAt: Timestamp | null;
 };
 
@@ -60,6 +61,14 @@ type JournalEntry = {
   codeReference: string;
   notes: string;
   createdAt: Timestamp | null;
+};
+
+type ChapterStatus = "not_started" | "in_progress" | "done";
+
+type Chapter = {
+  id: string;
+  title: string;
+  status: ChapterStatus;
 };
 
 function App() {
@@ -79,6 +88,7 @@ function App() {
   const [studyDays, setStudyDays] = useState([1, 2, 3, 4, 5]);
   const [target, setTarget] = useState("100");
   const [activeBookId, setActiveBookId] = useState<string | null>(null);
+  const [openingBookId, setOpeningBookId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!auth) return;
@@ -116,6 +126,7 @@ function App() {
             totalDaysStudied: (data.totalDaysStudied as number | undefined) ?? 0,
             currentStreak: (data.currentStreak as number | undefined) ?? 0,
             longestStreak: (data.longestStreak as number | undefined) ?? 0,
+            completedChapters: (data.completedChapters as number | undefined) ?? 0,
             createdAt: (data.createdAt as Timestamp | undefined) ?? null,
           };
         });
@@ -187,6 +198,7 @@ function App() {
         totalDaysStudied: 0,
         currentStreak: 0,
         longestStreak: 0,
+        completedChapters: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -206,6 +218,20 @@ function App() {
         ? current.filter((value) => value !== day)
         : [...current, day],
     );
+  }
+
+  function openBook(bookId: string) {
+    if (openingBookId) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setActiveBookId(bookId);
+      return;
+    }
+
+    setOpeningBookId(bookId);
+    window.setTimeout(() => {
+      setActiveBookId(bookId);
+      setOpeningBookId(null);
+    }, 560);
   }
 
   const shellClass = darkMode ? "app-shell dark" : "app-shell";
@@ -284,7 +310,13 @@ function App() {
                   );
                   return (
                   <article className="book-item" key={book.id}>
-                    <button className="book-cover-button" type="button" onClick={() => setActiveBookId(book.id)} aria-label={`Open ${book.title}`}>
+                    <button
+                      className={`book-cover-button${openingBookId === book.id ? " cover-opening" : ""}`}
+                      type="button"
+                      onClick={() => openBook(book.id)}
+                      disabled={Boolean(openingBookId)}
+                      aria-label={openingBookId === book.id ? `Opening ${book.title}` : `Open ${book.title}`}
+                    >
                       <div className="book-cover" style={{ backgroundColor: book.coverColor }}>
                         <div className="cover-frame">
                           <span className="cover-kicker">A STUDY IN</span>
@@ -298,11 +330,11 @@ function App() {
                     </button>
                     <div className="book-meta">
                       <div className="book-meta-row">
-                        <span>Progress</span>
-                        <span>0 / {book.target}</span>
+                        <span>Chapters complete</span>
+                        <span>{book.completedChapters} / {book.target}</span>
                       </div>
-                      <div className="progress-track" role="progressbar" aria-label={`${book.title} progress`} aria-valuenow={0} aria-valuemin={0} aria-valuemax={book.target}>
-                        <span />
+                      <div className="progress-track" role="progressbar" aria-label={`${book.title} progress`} aria-valuenow={Math.min(book.completedChapters, book.target)} aria-valuemin={0} aria-valuemax={book.target}>
+                        <span style={{ width: `${Math.min(100, Math.round((book.completedChapters / book.target) * 100))}%` }} />
                       </div>
                       <p className="book-target">Target · {book.target} topics</p>
                     </div>
@@ -504,10 +536,15 @@ function BookInside({
   user: User;
   onBack: () => void;
 }) {
-  const [tab, setTab] = useState<"summary" | "journal">("summary");
+  const [tab, setTab] = useState<"summary" | "chapters" | "journal">("summary");
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(true);
   const [entryError, setEntryError] = useState("");
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [chaptersLoading, setChaptersLoading] = useState(true);
+  const [chapterError, setChapterError] = useState("");
+  const [newChapterTitle, setNewChapterTitle] = useState("");
+  const [savingChapter, setSavingChapter] = useState(false);
   const [entryFormOpen, setEntryFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<JournalEntry | null>(null);
   const [savingEntry, setSavingEntry] = useState(false);
@@ -520,6 +557,7 @@ function BookInside({
   const [notes, setNotes] = useState("");
   const today = localDateString(new Date());
   const entriesPath = ["users", user.uid, "books", book.id, "entries"] as const;
+  const chaptersPath = ["users", user.uid, "books", book.id, "chapters"] as const;
 
   useEffect(() => {
     if (!db) {
@@ -555,6 +593,40 @@ function BookInside({
         console.error("Could not load journal entries:", snapshotError);
         setEntryError("Your journal couldn't be loaded. Check your connection and Firestore rules.");
         setEntriesLoading(false);
+      },
+    );
+  }, [user.uid, book.id]);
+
+  useEffect(() => {
+    if (!db) {
+      setChapterError("Firestore is not configured.");
+      setChaptersLoading(false);
+      return;
+    }
+
+    setChapters([]);
+    setChaptersLoading(true);
+    setChapterError("");
+    return onSnapshot(
+      collection(db, ...chaptersPath),
+      (snapshot) => {
+        const nextChapters = snapshot.docs.map((chapterDoc) => {
+          const data = chapterDoc.data();
+          const status = data.status;
+          return {
+            id: chapterDoc.id,
+            title: (data.title as string | undefined) ?? "Untitled topic",
+            status: status === "done" || status === "in_progress" ? status : "not_started",
+          };
+        });
+        nextChapters.sort((a, b) => a.title.localeCompare(b.title));
+        setChapters(nextChapters);
+        setChaptersLoading(false);
+      },
+      (snapshotError) => {
+        console.error("Could not load chapters:", snapshotError);
+        setChapterError("Your chapters couldn't be loaded. Check your connection and Firestore rules.");
+        setChaptersLoading(false);
       },
     );
   }, [user.uid, book.id]);
@@ -697,8 +769,84 @@ function BookInside({
     }
   }
 
+  async function handleAddChapter(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!db) return;
+
+    setSavingChapter(true);
+    setChapterError("");
+    try {
+      await addDoc(collection(db, ...chaptersPath), {
+        title: newChapterTitle.trim(),
+        status: "not_started" satisfies ChapterStatus,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setNewChapterTitle("");
+    } catch (saveError) {
+      console.error("Could not add chapter:", saveError);
+      setChapterError("This topic couldn't be added. Check your connection and Firestore rules, then try again.");
+    } finally {
+      setSavingChapter(false);
+    }
+  }
+
+  async function handleChapterStatusChange(chapter: Chapter, status: ChapterStatus) {
+    if (!db || chapter.status === status) return;
+
+    const updatedChapters = chapters.map((current) =>
+      current.id === chapter.id ? { ...current, status } : current,
+    );
+    const completedChapters = updatedChapters.filter((current) => current.status === "done").length;
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, ...chaptersPath, chapter.id),
+      { status, updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+    batch.set(
+      doc(db, "users", user.uid, "books", book.id),
+      { completedChapters, updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+
+    setChapterError("");
+    try {
+      await batch.commit();
+    } catch (updateError) {
+      console.error("Could not update chapter status:", updateError);
+      setChapterError("The topic status couldn't be changed. Check your connection and Firestore rules, then try again.");
+    }
+  }
+
+  async function handleDeleteChapter(chapter: Chapter) {
+    if (!db || !window.confirm(`Remove “${chapter.title}” from this book?`)) return;
+
+    const completedChapters = chapters.filter(
+      (current) => current.id !== chapter.id && current.status === "done",
+    ).length;
+    const batch = writeBatch(db);
+    batch.delete(doc(db, ...chaptersPath, chapter.id));
+    batch.set(
+      doc(db, "users", user.uid, "books", book.id),
+      { completedChapters, updatedAt: serverTimestamp() },
+      { merge: true },
+    );
+
+    setChapterError("");
+    try {
+      await batch.commit();
+    } catch (deleteError) {
+      console.error("Could not delete chapter:", deleteError);
+      setChapterError("The topic couldn't be removed. Check your connection and Firestore rules, then try again.");
+    }
+  }
+
+  const completedChapters = chapters.filter((chapter) => chapter.status === "done").length;
+  const chapterProgress = Math.min(100, Math.round((completedChapters / book.target) * 100));
+
   return (
-    <section className="inside-page" aria-labelledby="inside-book-title">
+    <section className="inside-page book-page-enter" aria-labelledby="inside-book-title">
       <button className="back-to-shelf" type="button" onClick={onBack}>
         <span aria-hidden="true">←</span> Your bookshelf
       </button>
@@ -727,6 +875,17 @@ function BookInside({
           Summary
         </button>
         <button
+          className={`book-tab${tab === "chapters" ? " active" : ""}`}
+          id="chapters-tab"
+          type="button"
+          role="tab"
+          aria-selected={tab === "chapters"}
+          aria-controls="book-tab-content"
+          onClick={() => setTab("chapters")}
+        >
+          Chapters <span className="tab-count">{chapters.length}</span>
+        </button>
+        <button
           className={`book-tab${tab === "journal" ? " active" : ""}`}
           id="journal-tab"
           type="button"
@@ -739,7 +898,8 @@ function BookInside({
         </button>
       </div>
 
-      {entryError && !entryFormOpen && <p className="shelf-error" role="alert">{entryError}</p>}
+      {tab === "journal" && entryError && !entryFormOpen && <p className="shelf-error" role="alert">{entryError}</p>}
+      {tab === "chapters" && chapterError && <p className="shelf-error" role="alert">{chapterError}</p>}
 
       <div id="book-tab-content" className="book-tab-content" role="tabpanel" aria-labelledby={`${tab}-tab`}>
         {tab === "summary" ? (
@@ -761,11 +921,72 @@ function BookInside({
               <span aria-hidden="true">☼</span>
               <p>Rest days are part of the rhythm. Your streak only pauses when a planned study day passes without an entry.</p>
             </div>
+            <Heatmap entries={entries} today={today} startDate={book.startDate} />
             {entriesLoading && <p className="subtle-loading" role="status">Gathering your study days…</p>}
             {!entriesLoading && entries.length === 0 && (
               <div className="summary-empty">
                 <p>Your story starts with one study day.</p>
                 <button className="text-action" type="button" onClick={() => openEntryForm()}>Write your first journal entry <span aria-hidden="true">↗</span></button>
+              </div>
+            )}
+          </div>
+        ) : tab === "chapters" ? (
+          <div className="chapters-page">
+            <div className="chapters-heading">
+              <div>
+                <h2>Chapters & topics</h2>
+                <p>{completedChapters} of {book.target} target topics completed</p>
+              </div>
+              <div className="chapter-progress" role="progressbar" aria-label="Chapter completion" aria-valuenow={Math.min(completedChapters, book.target)} aria-valuemin={0} aria-valuemax={book.target}>
+                <span style={{ width: `${chapterProgress}%` }} />
+              </div>
+            </div>
+            <form className="add-chapter-form" onSubmit={handleAddChapter}>
+              <label className="visually-hidden" htmlFor="new-chapter-title">Topic name</label>
+              <input
+                id="new-chapter-title"
+                type="text"
+                value={newChapterTitle}
+                onChange={(event) => setNewChapterTitle(event.target.value)}
+                placeholder="Add a topic, e.g. Arrays"
+                maxLength={100}
+                required
+              />
+              <button className="add-book-button" type="submit" disabled={savingChapter}>
+                <span aria-hidden="true">+</span> {savingChapter ? "Adding…" : "Add topic"}
+              </button>
+            </form>
+            {chaptersLoading ? (
+              <div className="loading-state shelf-loading" role="status">Arranging your chapters…</div>
+            ) : chapters.length ? (
+              <div className="chapter-list">
+                {chapters.map((chapter) => (
+                  <article className={`chapter-row chapter-${chapter.status}`} key={chapter.id}>
+                    <span className="chapter-mark" aria-hidden="true">{chapter.status === "done" ? "✓" : chapter.status === "in_progress" ? "◌" : "○"}</span>
+                    <span className="chapter-title">{chapter.title}</span>
+                    <label className="visually-hidden" htmlFor={`chapter-status-${chapter.id}`}>Status for {chapter.title}</label>
+                    <select
+                      id={`chapter-status-${chapter.id}`}
+                      className="chapter-status-select"
+                      value={chapter.status}
+                      onChange={(event) => {
+                        const status = event.target.value;
+                        if (isChapterStatus(status)) handleChapterStatusChange(chapter, status);
+                      }}
+                    >
+                      <option value="not_started">Not started</option>
+                      <option value="in_progress">In progress</option>
+                      <option value="done">Done</option>
+                    </select>
+                    <button className="chapter-delete" type="button" onClick={() => handleDeleteChapter(chapter)} aria-label={`Delete ${chapter.title}`}>×</button>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="chapter-empty">
+                <span aria-hidden="true">✳</span>
+                <h3>Every book begins with a chapter.</h3>
+                <p>Add the topics you want to work through, then update their status as you go.</p>
               </div>
             )}
           </div>
@@ -951,6 +1172,116 @@ function StatCard({
       <span className="stat-detail">{detail}</span>
     </article>
   );
+}
+
+function Heatmap({
+  entries,
+  today,
+  startDate,
+}: {
+  entries: JournalEntry[];
+  today: string;
+  startDate: string;
+}) {
+  const [year, month, day] = today.split("-").map(Number);
+  const todayDate = new Date(year, month - 1, day);
+  const visibleStart = new Date(todayDate);
+  visibleStart.setDate(visibleStart.getDate() - 364);
+  const [startYear, startMonth, startDay] = startDate.split("-").map(Number);
+  const bookStart = new Date(startYear, startMonth - 1, startDay);
+  if (bookStart > visibleStart) visibleStart.setTime(bookStart.getTime());
+
+  const firstGridDate = new Date(visibleStart);
+  firstGridDate.setDate(firstGridDate.getDate() - firstGridDate.getDay());
+  const entryMap = new Map(entries.map((entry) => [entry.date, entry]));
+  const weeks: Array<Array<{ date: Date; key: string; entry?: JournalEntry; visible: boolean }>> = [];
+  const cursor = new Date(firstGridDate);
+
+  while (cursor <= todayDate) {
+    const week: Array<{ date: Date; key: string; entry?: JournalEntry; visible: boolean }> = [];
+    for (let dayOfWeek = 0; dayOfWeek < 7; dayOfWeek += 1) {
+      const date = new Date(cursor);
+      const key = formatLocalDate(date);
+      week.push({
+        date,
+        key,
+        entry: entryMap.get(key),
+        visible: date >= visibleStart && date <= todayDate,
+      });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    weeks.push(week);
+  }
+
+  let lastMonth = -1;
+  const monthLabels = weeks.map((week) => {
+    const firstVisibleDay = week.find((cell) => cell.visible)?.date;
+    if (!firstVisibleDay || firstVisibleDay.getMonth() === lastMonth) return "";
+    lastMonth = firstVisibleDay.getMonth();
+    return firstVisibleDay.toLocaleDateString(undefined, { month: "short" });
+  });
+
+  return (
+    <section className="heatmap-section" aria-labelledby="heatmap-title">
+      <div className="heatmap-heading">
+        <div>
+          <h2 id="heatmap-title">A year of showing up</h2>
+          <p>Each mark is a journal day. Rest days stay quiet.</p>
+        </div>
+        <span className="heatmap-period">LAST 365 DAYS</span>
+      </div>
+      <div className="heatmap-scroll">
+        <div className="heatmap-months" style={{ gridTemplateColumns: `repeat(${weeks.length}, 12px)` }} aria-hidden="true">
+          {monthLabels.map((label, index) => <span key={index}>{label}</span>)}
+        </div>
+        <div className="heatmap-body">
+          <div className="heatmap-weekday-labels" aria-hidden="true">
+            <span />
+            <span>Mon</span>
+            <span />
+            <span>Wed</span>
+            <span />
+            <span>Fri</span>
+            <span />
+          </div>
+          <div className="heatmap-weeks" role="img" aria-label="Study activity heatmap for the last 365 days">
+            {weeks.map((week, weekIndex) => (
+              <div className="heatmap-week" key={weekIndex}>
+                {week.map((cell) => {
+                  const minutes = cell.entry?.timeSpentMinutes ?? 0;
+                  const level = !cell.visible || !cell.entry ? 0 : minutes >= 120 ? 4 : minutes >= 60 ? 3 : minutes >= 30 ? 2 : 1;
+                  const label = cell.entry
+                    ? `${formatLongDate(cell.key)} · ${formatDuration(minutes)} studied`
+                    : `${formatLongDate(cell.key)} · no entry`;
+                  return (
+                    <span
+                      className={`heatmap-cell level-${level}${cell.visible ? "" : " heatmap-hidden"}`}
+                      key={cell.key}
+                      title={cell.visible ? label : undefined}
+                      aria-hidden="true"
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="heatmap-legend" aria-hidden="true">
+        <span>Less</span>
+        <i className="level-0" />
+        <i className="level-1" />
+        <i className="level-2" />
+        <i className="level-3" />
+        <i className="level-4" />
+        <span>More</span>
+      </div>
+    </section>
+  );
+}
+
+function isChapterStatus(value: string): value is ChapterStatus {
+  return value === "not_started" || value === "in_progress" || value === "done";
 }
 
 function EntryCodeReference({ value }: { value: string }) {

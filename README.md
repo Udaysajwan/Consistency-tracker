@@ -1,10 +1,11 @@
 # Stillpoint — Progress and consistency tracker
 
 A mobile-first study library for keeping track of subjects, study days, and progress.
-The app is being delivered in stages; Stages 1 and 2 provide Firebase Google sign-in
-and a Firestore-backed bookshelf.
+Stages 1–4 provide Firebase Google sign-in, a Firestore-backed bookshelf, journal,
+streaks, chapters, and an activity heatmap. Stage 5 adds offline-ready PWA support
+and Firebase Hosting deployment.
 
-## Stages 1–2: run locally, enable sign-in, and set up Firestore
+## Run locally and set up Firebase
 
 1. Install Node.js 20.19+ or 22.12+.
 2. Create a Firebase project at [Firebase Console](https://console.firebase.google.com/).
@@ -28,12 +29,14 @@ and a Firestore-backed bookshelf.
 
 Firestore stores books at `users/{uid}/books/{bookId}` and journal entries at
 `users/{uid}/books/{bookId}/entries/{YYYY-MM-DD}`. The local calendar date is the
-entry document ID, enforcing one entry per day. The client enables persistent
+entry document ID, enforcing one entry per day. Chapters live at
+`users/{uid}/books/{bookId}/chapters/{chapterId}`. The client enables persistent
 Firestore cache for offline reading and queued writes.
 
 Streaks count days with an entry, ignore unscheduled rest days, and reset when a
 scheduled day is missed. The current scheduled day remains open until local midnight.
-Date-only values and streak boundaries use the device's local calendar.
+Date-only values, the heatmap, and streak boundaries use the device's local calendar.
+Chapter progress counts topics marked done against each book's target.
 
 Run `npm test` to verify the streak calculations, including rest days and a
 daylight-saving boundary.
@@ -41,10 +44,39 @@ daylight-saving boundary.
 The Firebase web config is intended to be public client configuration. Do not put
 service-account keys or other private credentials in `VITE_` variables.
 
+## Install as a PWA
+
+After deploying to Firebase Hosting or another HTTPS host, open the site in
+Android Chrome and choose **Install app** (or **Add to Home screen**) from the
+browser menu. The production build precaches the app shell and static assets;
+Firestore's persistent local cache handles offline data and queued writes. Sign in
+at least once while online before relying on offline access.
+
+## Deploy to Firebase Hosting
+
+The checked-in `.firebaserc` selects the Firebase project used for this app.
+Deployment requires an account with access to that project.
+
+1. Install the Firebase CLI: `npm install -g firebase-tools`.
+2. Authenticate: `firebase login`.
+3. Ensure Google sign-in is enabled and add the Hosting domain to the Firebase
+   Authentication authorized domains.
+4. Build and deploy the app plus owner-only Firestore rules:
+
+   ```sh
+   npm run build
+   firebase deploy --only hosting,firestore:rules
+   ```
+
+`firebase.json` publishes the `dist` build, configures SPA fallback and cache
+headers, and points Firestore deployment to [`firestore.rules`](./firestore.rules).
+The Firebase web app settings in `.env.local` are read at build time; keep that
+file local and rebuild after changing them.
+
 ## Delivery stages
 
 1. Setup and Google sign-in — complete
-2. Bookshelf and book creation — current
-3. Journal entries and streak calculations — current
-4. Chapters, heatmap, and book animations
-5. Offline-ready PWA and Firebase Hosting deployment
+2. Bookshelf and book creation — complete
+3. Journal entries and streak calculations — complete
+4. Chapters, heatmap, and book animations — complete
+5. Offline-ready PWA and Firebase Hosting deployment — ready to deploy
