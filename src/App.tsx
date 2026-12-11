@@ -9,11 +9,14 @@ import {
 import {
   addDoc,
   collection,
+  doc,
   onSnapshot,
   serverTimestamp,
   type Timestamp,
+  writeBatch,
 } from "firebase/firestore";
 import { auth, db, firebaseReady } from "./firebase";
+import { calculateStreakStats, formatLocalDate } from "./streaks";
 
 const coverColors = [
   { name: "Fern", value: "#526b52" },
@@ -41,6 +44,21 @@ type Book = {
   startDate: string;
   studyDays: number[];
   target: number;
+  entryDates: string[];
+  totalDaysStudied: number;
+  currentStreak: number;
+  longestStreak: number;
+  createdAt: Timestamp | null;
+};
+
+type JournalEntry = {
+  id: string;
+  date: string;
+  topics: string[];
+  timeSpentMinutes: number;
+  problemsSolved: number;
+  codeReference: string;
+  notes: string;
   createdAt: Timestamp | null;
 };
 
@@ -60,6 +78,7 @@ function App() {
   const [startDate, setStartDate] = useState(() => localDateString(new Date()));
   const [studyDays, setStudyDays] = useState([1, 2, 3, 4, 5]);
   const [target, setTarget] = useState("100");
+  const [activeBookId, setActiveBookId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!auth) return;
@@ -68,6 +87,7 @@ function App() {
       setAuthLoading(false);
       setBooks([]);
       setBookError("");
+      setActiveBookId(null);
     });
   }, []);
 
@@ -92,6 +112,10 @@ function App() {
             startDate: data.startDate as string,
             studyDays: data.studyDays as number[],
             target: data.target as number,
+            entryDates: (data.entryDates as string[] | undefined) ?? [],
+            totalDaysStudied: (data.totalDaysStudied as number | undefined) ?? 0,
+            currentStreak: (data.currentStreak as number | undefined) ?? 0,
+            longestStreak: (data.longestStreak as number | undefined) ?? 0,
             createdAt: (data.createdAt as Timestamp | undefined) ?? null,
           };
         });
@@ -159,6 +183,10 @@ function App() {
         startDate,
         studyDays: [...studyDays].sort((a, b) => a - b),
         target: Number(target),
+        entryDates: [],
+        totalDaysStudied: 0,
+        currentStreak: 0,
+        longestStreak: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -181,6 +209,7 @@ function App() {
   }
 
   const shellClass = darkMode ? "app-shell dark" : "app-shell";
+  const activeBook = books.find((book) => book.id === activeBookId);
 
   return (
     <main className={shellClass}>
@@ -217,7 +246,9 @@ function App() {
       {authLoading ? (
         <div className="loading-state full-loading" role="status">Opening your library…</div>
       ) : user ? (
-        <section className="bookshelf-page" aria-labelledby="bookshelf-heading">
+        activeBook ? (
+          <BookInside book={activeBook} user={user} onBack={() => setActiveBookId(null)} />
+        ) : <section className="bookshelf-page" aria-labelledby="bookshelf-heading">
           <div className="bookshelf-heading-row">
             <div>
               <div className="eyebrow"><span /> YOUR PERSONAL STUDY LIBRARY</div>
@@ -244,16 +275,23 @@ function App() {
           ) : books.length ? (
             <div className="shelf-area" aria-label="Your books">
               <div className="book-grid">
-                {books.map((book) => (
+                {books.map((book) => {
+                  const cardStats = calculateStreakStats(
+                    book.startDate,
+                    book.studyDays,
+                    book.entryDates,
+                    localDateString(new Date()),
+                  );
+                  return (
                   <article className="book-item" key={book.id}>
-                    <button className="book-cover-button" type="button" disabled aria-label={`${book.title}, book details coming soon`}>
+                    <button className="book-cover-button" type="button" onClick={() => setActiveBookId(book.id)} aria-label={`Open ${book.title}`}>
                       <div className="book-cover" style={{ backgroundColor: book.coverColor }}>
                         <div className="cover-frame">
                           <span className="cover-kicker">A STUDY IN</span>
                           <span className="cover-title">{book.title}</span>
                           <span className="cover-flourish" aria-hidden="true">✳</span>
                           <span className="cover-start">SINCE {formatShortDate(book.startDate)}</span>
-                          <span className="cover-streak"><span aria-hidden="true">✦</span> 0 day streak</span>
+                          <span className="cover-streak"><span aria-hidden="true">✦</span> {cardStats.currentStreak} day streak</span>
                         </div>
                         <span className="book-spine" />
                       </div>
@@ -269,7 +307,8 @@ function App() {
                       <p className="book-target">Target · {book.target} topics</p>
                     </div>
                   </article>
-                ))}
+                  );
+                })}
                 <AddBookTile onClick={() => {
                   setBookError("");
                   setFormOpen(true);
@@ -456,11 +495,486 @@ function AddBookTile({ onClick }: { onClick: () => void }) {
   );
 }
 
+function BookInside({
+  book,
+  user,
+  onBack,
+}: {
+  book: Book;
+  user: User;
+  onBack: () => void;
+}) {
+  const [tab, setTab] = useState<"summary" | "journal">("summary");
+  const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [entriesLoading, setEntriesLoading] = useState(true);
+  const [entryError, setEntryError] = useState("");
+  const [entryFormOpen, setEntryFormOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<JournalEntry | null>(null);
+  const [savingEntry, setSavingEntry] = useState(false);
+  const [deletingEntryId, setDeletingEntryId] = useState<string | null>(null);
+  const [entryDate, setEntryDate] = useState(() => localDateString(new Date()));
+  const [topicsText, setTopicsText] = useState("");
+  const [timeSpent, setTimeSpent] = useState("30");
+  const [problemsSolved, setProblemsSolved] = useState("0");
+  const [codeReference, setCodeReference] = useState("");
+  const [notes, setNotes] = useState("");
+  const today = localDateString(new Date());
+  const entriesPath = ["users", user.uid, "books", book.id, "entries"] as const;
+
+  useEffect(() => {
+    if (!db) {
+      setEntryError("Firestore is not configured.");
+      setEntriesLoading(false);
+      return;
+    }
+
+    setEntries([]);
+    setEntriesLoading(true);
+    setEntryError("");
+    return onSnapshot(
+      collection(db, ...entriesPath),
+      (snapshot) => {
+        const nextEntries = snapshot.docs.map((entryDoc) => {
+          const data = entryDoc.data();
+          return {
+            id: entryDoc.id,
+            date: (data.date as string | undefined) ?? entryDoc.id,
+            topics: (data.topics as string[] | undefined) ?? [],
+            timeSpentMinutes: (data.timeSpentMinutes as number | undefined) ?? 0,
+            problemsSolved: (data.problemsSolved as number | undefined) ?? 0,
+            codeReference: (data.codeReference as string | undefined) ?? "",
+            notes: (data.notes as string | undefined) ?? "",
+            createdAt: (data.createdAt as Timestamp | undefined) ?? null,
+          };
+        });
+        nextEntries.sort((a, b) => b.date.localeCompare(a.date));
+        setEntries(nextEntries);
+        setEntriesLoading(false);
+      },
+      (snapshotError) => {
+        console.error("Could not load journal entries:", snapshotError);
+        setEntryError("Your journal couldn't be loaded. Check your connection and Firestore rules.");
+        setEntriesLoading(false);
+      },
+    );
+  }, [user.uid, book.id]);
+
+  const stats = calculateStreakStats(
+    book.startDate,
+    book.studyDays,
+    entries.map((entry) => entry.date),
+    today,
+  );
+  const todayEntry = entries.find((entry) => entry.date === today);
+
+  function resetEntryForm(date = today) {
+    setEntryDate(date);
+    setTopicsText("");
+    setTimeSpent("30");
+    setProblemsSolved("0");
+    setCodeReference("");
+    setNotes("");
+  }
+
+  function openEntryForm(entry?: JournalEntry) {
+    setEntryError("");
+    setEditingEntry(entry ?? null);
+    if (entry) {
+      setEntryDate(entry.date);
+      setTopicsText(entry.topics.join(", "));
+      setTimeSpent(String(entry.timeSpentMinutes));
+      setProblemsSolved(String(entry.problemsSolved));
+      setCodeReference(entry.codeReference);
+      setNotes(entry.notes);
+    } else {
+      resetEntryForm();
+    }
+    setEntryFormOpen(true);
+  }
+
+  async function handleSaveEntry(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!db) return;
+
+    const conflictingEntry = entries.find(
+      (entry) => entry.date === entryDate && entry.id !== editingEntry?.id,
+    );
+    if (conflictingEntry) {
+      setEntryError("There is already an entry for that day. Edit or delete it instead.");
+      return;
+    }
+
+    const topics = topicsText
+      .split(/[,\n]/)
+      .map((topic) => topic.trim())
+      .filter(Boolean);
+    const nextEntryDates = new Set(entries.map((entry) => entry.date));
+    nextEntryDates.add(entryDate);
+    const nextStats = calculateStreakStats(
+      book.startDate,
+      book.studyDays,
+      [...nextEntryDates],
+      localDateString(new Date()),
+    );
+    const entryRef = doc(db, ...entriesPath, entryDate);
+    const bookRef = doc(db, "users", user.uid, "books", book.id);
+    const batch = writeBatch(db);
+
+    batch.set(entryRef, {
+      date: entryDate,
+      topics,
+      timeSpentMinutes: Number(timeSpent),
+      problemsSolved: Number(problemsSolved),
+      codeReference: codeReference.trim(),
+      notes: notes.trim(),
+      createdAt: editingEntry?.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(
+      bookRef,
+      {
+        entryDates: [...nextEntryDates].sort(),
+        totalDaysStudied: nextStats.totalDaysStudied,
+        currentStreak: nextStats.currentStreak,
+        longestStreak: nextStats.longestStreak,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    setSavingEntry(true);
+    setEntryError("");
+    try {
+      await batch.commit();
+      setEntryFormOpen(false);
+      setEditingEntry(null);
+      resetEntryForm();
+    } catch (saveError) {
+      console.error("Could not save journal entry:", saveError);
+      setEntryError("This entry couldn't be saved. Check your connection and Firestore rules, then try again.");
+    } finally {
+      setSavingEntry(false);
+    }
+  }
+
+  async function handleDeleteEntry(entry: JournalEntry) {
+    if (!db || !window.confirm(`Delete your entry for ${formatLongDate(entry.date)}?`)) {
+      return;
+    }
+
+    const nextEntryDates = new Set(
+      entries.filter((current) => current.id !== entry.id).map((current) => current.date),
+    );
+    const nextStats = calculateStreakStats(
+      book.startDate,
+      book.studyDays,
+      [...nextEntryDates],
+      localDateString(new Date()),
+    );
+    const batch = writeBatch(db);
+    batch.delete(doc(db, ...entriesPath, entry.id));
+    batch.set(
+      doc(db, "users", user.uid, "books", book.id),
+      {
+        entryDates: [...nextEntryDates].sort(),
+        totalDaysStudied: nextStats.totalDaysStudied,
+        currentStreak: nextStats.currentStreak,
+        longestStreak: nextStats.longestStreak,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    setDeletingEntryId(entry.id);
+    setEntryError("");
+    try {
+      await batch.commit();
+    } catch (deleteError) {
+      console.error("Could not delete journal entry:", deleteError);
+      setEntryError("This entry couldn't be deleted. Check your connection and Firestore rules, then try again.");
+    } finally {
+      setDeletingEntryId(null);
+    }
+  }
+
+  return (
+    <section className="inside-page" aria-labelledby="inside-book-title">
+      <button className="back-to-shelf" type="button" onClick={onBack}>
+        <span aria-hidden="true">←</span> Your bookshelf
+      </button>
+      <div className="inside-heading">
+        <div>
+          <div className="eyebrow"><span /> INSIDE YOUR BOOK</div>
+          <h1 id="inside-book-title" className="inside-title">{book.title}</h1>
+          <p className="inside-subtitle">A learning journey started {formatLongDate(book.startDate)}.</p>
+        </div>
+        <button className="add-book-button log-today-button" type="button" onClick={() => openEntryForm(todayEntry)} disabled={entriesLoading}>
+          <span aria-hidden="true">+</span>
+          {todayEntry ? "Edit today’s entry" : "Log today’s study"}
+        </button>
+      </div>
+
+      <div className="book-tabs" role="tablist" aria-label={`${book.title} pages`}>
+        <button
+          className={`book-tab${tab === "summary" ? " active" : ""}`}
+          id="summary-tab"
+          type="button"
+          role="tab"
+          aria-selected={tab === "summary"}
+          aria-controls="book-tab-content"
+          onClick={() => setTab("summary")}
+        >
+          Summary
+        </button>
+        <button
+          className={`book-tab${tab === "journal" ? " active" : ""}`}
+          id="journal-tab"
+          type="button"
+          role="tab"
+          aria-selected={tab === "journal"}
+          aria-controls="book-tab-content"
+          onClick={() => setTab("journal")}
+        >
+          Journal <span className="tab-count">{entries.length}</span>
+        </button>
+      </div>
+
+      {entryError && !entryFormOpen && <p className="shelf-error" role="alert">{entryError}</p>}
+
+      <div id="book-tab-content" className="book-tab-content" role="tabpanel" aria-labelledby={`${tab}-tab`}>
+        {tab === "summary" ? (
+          <div className="summary-page">
+            <div className="summary-note">
+              <span className="summary-note-mark" aria-hidden="true">✳</span>
+              <div>
+                <span className="summary-label">YOUR JOURNEY BEGAN</span>
+                <strong>{formatLongDate(book.startDate)}</strong>
+                <span className="summary-detail">{stats.daysSinceStart} {stats.daysSinceStart === 1 ? "day" : "days"} since starting</span>
+              </div>
+            </div>
+            <div className="stat-grid">
+              <StatCard label="Days studied" value={stats.totalDaysStudied} detail="days with an entry" />
+              <StatCard label="Current streak" value={stats.currentStreak} detail="study days in a row" accent />
+              <StatCard label="Longest streak" value={stats.longestStreak} detail="your personal best" />
+            </div>
+            <div className="streak-explainer">
+              <span aria-hidden="true">☼</span>
+              <p>Rest days are part of the rhythm. Your streak only pauses when a planned study day passes without an entry.</p>
+            </div>
+            {entriesLoading && <p className="subtle-loading" role="status">Gathering your study days…</p>}
+            {!entriesLoading && entries.length === 0 && (
+              <div className="summary-empty">
+                <p>Your story starts with one study day.</p>
+                <button className="text-action" type="button" onClick={() => openEntryForm()}>Write your first journal entry <span aria-hidden="true">↗</span></button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="journal-page">
+            <div className="journal-heading">
+              <div>
+                <h2>Study journal</h2>
+                <p>A page for each day you show up.</p>
+              </div>
+              <button className="secondary-add-button" type="button" onClick={() => openEntryForm()} disabled={entriesLoading}>
+                <span aria-hidden="true">+</span> Add entry
+              </button>
+            </div>
+
+            {entriesLoading ? (
+              <div className="loading-state shelf-loading" role="status">Turning to your journal…</div>
+            ) : entries.length ? (
+              <div className="journal-list">
+                {entries.map((entry) => (
+                  <article className="journal-entry" key={entry.id}>
+                    <div className="entry-date-column">
+                      <span className="entry-weekday">{formatWeekday(entry.date)}</span>
+                      <span className="entry-date-number">{formatDayNumber(entry.date)}</span>
+                      <span className="entry-month">{formatMonthYear(entry.date)}</span>
+                    </div>
+                    <div className="entry-content">
+                      <div className="entry-heading-row">
+                        <div>
+                          <h3>{formatLongDate(entry.date)}</h3>
+                          <div className="entry-metrics">
+                            <span>{formatDuration(entry.timeSpentMinutes)}</span>
+                            <span>{entry.problemsSolved} {entry.problemsSolved === 1 ? "problem" : "problems"}</span>
+                          </div>
+                        </div>
+                        <div className="entry-actions">
+                          <button type="button" onClick={() => openEntryForm(entry)}>Edit</button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteEntry(entry)}
+                            disabled={deletingEntryId === entry.id}
+                          >
+                            {deletingEntryId === entry.id ? "Deleting…" : "Delete"}
+                          </button>
+                        </div>
+                      </div>
+                      {entry.topics.length > 0 && (
+                        <div className="entry-topics">
+                          {entry.topics.map((topic, index) => <span className="topic-pill" key={`${topic}-${index}`}>{topic}</span>)}
+                        </div>
+                      )}
+                      {entry.codeReference && (
+                        <EntryCodeReference value={entry.codeReference} />
+                      )}
+                      {entry.notes && <p className="entry-notes">{entry.notes}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="journal-empty">
+                <span aria-hidden="true">✳</span>
+                <h3>No pages written yet.</h3>
+                <p>After a study session, leave yourself a note for the next one.</p>
+                <button className="text-action" type="button" onClick={() => openEntryForm()}>Write the first page <span aria-hidden="true">↗</span></button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {entryFormOpen && (
+        <div
+          className="dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !savingEntry) setEntryFormOpen(false);
+          }}
+        >
+          <section className="book-dialog entry-dialog" role="dialog" aria-modal="true" aria-labelledby="entry-dialog-title">
+            <button className="dialog-close" type="button" onClick={() => setEntryFormOpen(false)} disabled={savingEntry} aria-label="Close form">
+              ×
+            </button>
+            <div className="eyebrow"><span /> {editingEntry ? "A PAGE ALREADY WRITTEN" : "A NEW JOURNAL PAGE"}</div>
+            <h2 id="entry-dialog-title">{editingEntry ? "Edit your study day." : "Save today’s progress."}</h2>
+            <p className="dialog-intro">A little detail now makes it easier to pick up where you left off.</p>
+            <form className="book-form" onSubmit={handleSaveEntry}>
+              <label className="form-field">
+                <span>Date</span>
+                <input
+                  type="date"
+                  value={entryDate}
+                  onChange={(event) => setEntryDate(event.target.value)}
+                  min={book.startDate}
+                  max={today}
+                  disabled={Boolean(editingEntry)}
+                  required
+                />
+              </label>
+              <label className="form-field">
+                <span>Topics covered</span>
+                <input
+                  type="text"
+                  value={topicsText}
+                  onChange={(event) => setTopicsText(event.target.value)}
+                  placeholder="Arrays, recursion, sorting…"
+                  maxLength={240}
+                />
+              </label>
+              <div className="entry-number-fields">
+                <label className="form-field">
+                  <span>Time spent (minutes)</span>
+                  <input
+                    type="number"
+                    value={timeSpent}
+                    onChange={(event) => setTimeSpent(event.target.value)}
+                    min="0"
+                    max="1440"
+                    step="1"
+                    required
+                  />
+                </label>
+                <label className="form-field">
+                  <span>Problems solved</span>
+                  <input
+                    type="number"
+                    value={problemsSolved}
+                    onChange={(event) => setProblemsSolved(event.target.value)}
+                    min="0"
+                    max="100000"
+                    step="1"
+                    required
+                  />
+                </label>
+              </div>
+              <label className="form-field">
+                <span>Code snippet or link <span className="optional-label">optional</span></span>
+                <textarea
+                  value={codeReference}
+                  onChange={(event) => setCodeReference(event.target.value)}
+                  placeholder="Paste a URL or a small code snippet…"
+                  rows={3}
+                  maxLength={5000}
+                />
+              </label>
+              <label className="form-field">
+                <span>Notes <span className="optional-label">optional</span></span>
+                <textarea
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                  placeholder="What clicked? What will you try next?"
+                  rows={3}
+                  maxLength={3000}
+                />
+              </label>
+              {entryError && <p className="error-message form-error" role="alert">{entryError}</p>}
+              <button className="submit-book-button" type="submit" disabled={savingEntry}>
+                {savingEntry ? "Saving your page…" : editingEntry ? "Save changes" : "Save journal entry"}
+                <span aria-hidden="true">↗</span>
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  detail,
+  accent = false,
+}: {
+  label: string;
+  value: number;
+  detail: string;
+  accent?: boolean;
+}) {
+  return (
+    <article className={`stat-card${accent ? " stat-card-accent" : ""}`}>
+      <span className="stat-label">{label}</span>
+      <strong className="stat-value">{value}</strong>
+      <span className="stat-detail">{detail}</span>
+    </article>
+  );
+}
+
+function EntryCodeReference({ value }: { value: string }) {
+  const link = getHttpUrl(value);
+  return link ? (
+    <a className="entry-code-link" href={link} target="_blank" rel="noopener noreferrer">
+      View code or solution <span aria-hidden="true">↗</span>
+    </a>
+  ) : (
+    <pre className="entry-code-snippet"><code>{value}</code></pre>
+  );
+}
+
+function getHttpUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function localDateString(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return formatLocalDate(date);
 }
 
 function formatShortDate(dateString: string) {
@@ -469,6 +983,42 @@ function formatShortDate(dateString: string) {
     month: "short",
     year: "numeric",
   });
+}
+
+function formatLongDate(dateString: string) {
+  const [year, month, day] = dateString.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+function formatWeekday(dateString: string) {
+  const [year, month, day] = dateString.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, { weekday: "short" });
+}
+
+function formatDayNumber(dateString: string) {
+  const [, , day] = dateString.split("-").map(Number);
+  return day;
+}
+
+function formatMonthYear(dateString: string) {
+  const [year, month, day] = dateString.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function formatDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  if (!hours) return `${remainingMinutes} min`;
+  if (!remainingMinutes) return `${hours} hr`;
+  return `${hours} hr ${remainingMinutes} min`;
 }
 
 function GoogleIcon() {

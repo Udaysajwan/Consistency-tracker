@@ -26,8 +26,17 @@ and a Firestore-backed bookshelf.
 10. Open the local URL printed by Vite, sign in with Google, add a book, then reload
     and confirm it remains on your shelf.
 
-Firestore stores books at `users/{uid}/books/{bookId}`. The client enables persistent
+Firestore stores books at `users/{uid}/books/{bookId}` and journal entries at
+`users/{uid}/books/{bookId}/entries/{YYYY-MM-DD}`. The local calendar date is the
+entry document ID, enforcing one entry per day. The client enables persistent
 Firestore cache for offline reading and queued writes.
+
+Streaks count days with an entry, ignore unscheduled rest days, and reset when a
+scheduled day is missed. The current scheduled day remains open until local midnight.
+Date-only values and streak boundaries use the device's local calendar.
+
+Run `npm test` to verify the streak calculations, including rest days and a
+daylight-saving boundary.
 
 The Firebase web config is intended to be public client configuration. Do not put
 service-account keys or other private credentials in `VITE_` variables.
@@ -36,6 +45,6 @@ service-account keys or other private credentials in `VITE_` variables.
 
 1. Setup and Google sign-in — complete
 2. Bookshelf and book creation — current
-3. Journal entries and streak calculations
+3. Journal entries and streak calculations — current
 4. Chapters, heatmap, and book animations
 5. Offline-ready PWA and Firebase Hosting deployment
