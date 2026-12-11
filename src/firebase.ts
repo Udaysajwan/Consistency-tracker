@@ -1,5 +1,6 @@
 import { initializeApp, type FirebaseOptions } from "firebase/app";
 import { getAuth } from "firebase/auth";
+import { initializeFirestore, persistentLocalCache } from "firebase/firestore";
 
 const firebaseConfig: FirebaseOptions = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -16,6 +17,9 @@ const missingConfig = requiredConfig
   .map(([key]) => key);
 
 export const firebaseReady = missingConfig.length === 0;
-export const auth = firebaseReady
-  ? getAuth(initializeApp(firebaseConfig))
+const app = firebaseReady ? initializeApp(firebaseConfig) : null;
+
+export const auth = app ? getAuth(app) : null;
+export const db = app
+  ? initializeFirestore(app, { localCache: persistentLocalCache() })
   : null;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -6,7 +6,43 @@ import {
   signOut,
   type User,
 } from "firebase/auth";
-import { auth, firebaseReady } from "./firebase";
+import {
+  addDoc,
+  collection,
+  onSnapshot,
+  serverTimestamp,
+  type Timestamp,
+} from "firebase/firestore";
+import { auth, db, firebaseReady } from "./firebase";
+
+const coverColors = [
+  { name: "Fern", value: "#526b52" },
+  { name: "Terracotta", value: "#ad624a" },
+  { name: "Indigo", value: "#4b5c7d" },
+  { name: "Ochre", value: "#b18a43" },
+  { name: "Berry", value: "#86566a" },
+  { name: "Walnut", value: "#795b43" },
+];
+
+const weekdays = [
+  { label: "S", name: "Sunday", value: 0 },
+  { label: "M", name: "Monday", value: 1 },
+  { label: "T", name: "Tuesday", value: 2 },
+  { label: "W", name: "Wednesday", value: 3 },
+  { label: "T", name: "Thursday", value: 4 },
+  { label: "F", name: "Friday", value: 5 },
+  { label: "S", name: "Saturday", value: 6 },
+];
+
+type Book = {
+  id: string;
+  title: string;
+  coverColor: string;
+  startDate: string;
+  studyDays: number[];
+  target: number;
+  createdAt: Timestamp | null;
+};
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -14,14 +50,64 @@ function App() {
   const [signInLoading, setSignInLoading] = useState(false);
   const [error, setError] = useState("");
   const [darkMode, setDarkMode] = useState(false);
+  const [books, setBooks] = useState<Book[]>([]);
+  const [booksLoading, setBooksLoading] = useState(false);
+  const [bookError, setBookError] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [savingBook, setSavingBook] = useState(false);
+  const [title, setTitle] = useState("");
+  const [coverColor, setCoverColor] = useState(coverColors[0].value);
+  const [startDate, setStartDate] = useState(() => localDateString(new Date()));
+  const [studyDays, setStudyDays] = useState([1, 2, 3, 4, 5]);
+  const [target, setTarget] = useState("100");
 
   useEffect(() => {
     if (!auth) return;
     return onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthLoading(false);
+      setBooks([]);
+      setBookError("");
     });
   }, []);
+
+  useEffect(() => {
+    if (!user || !db) {
+      setBooks([]);
+      setBooksLoading(false);
+      return;
+    }
+
+    setBooksLoading(true);
+    setBookError("");
+    return onSnapshot(
+      collection(db, "users", user.uid, "books"),
+      (snapshot) => {
+        const nextBooks = snapshot.docs.map((bookDoc) => {
+          const data = bookDoc.data();
+          return {
+            id: bookDoc.id,
+            title: data.title as string,
+            coverColor: data.coverColor as string,
+            startDate: data.startDate as string,
+            studyDays: data.studyDays as number[],
+            target: data.target as number,
+            createdAt: (data.createdAt as Timestamp | undefined) ?? null,
+          };
+        });
+        nextBooks.sort(
+          (a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0),
+        );
+        setBooks(nextBooks);
+        setBooksLoading(false);
+      },
+      (snapshotError) => {
+        console.error("Could not load books:", snapshotError);
+        setBookError("Your bookshelf couldn't be loaded. Check your connection and Firestore rules.");
+        setBooksLoading(false);
+      },
+    );
+  }, [user]);
 
   async function handleGoogleSignIn() {
     if (!auth) return;
@@ -48,106 +134,341 @@ function App() {
     }
   }
 
+  function resetBookForm() {
+    setTitle("");
+    setCoverColor(coverColors[0].value);
+    setStartDate(localDateString(new Date()));
+    setStudyDays([1, 2, 3, 4, 5]);
+    setTarget("100");
+  }
+
+  async function handleCreateBook(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!user || !db) return;
+    if (studyDays.length === 0) {
+      setBookError("Choose at least one study day.");
+      return;
+    }
+
+    setSavingBook(true);
+    setBookError("");
+    try {
+      await addDoc(collection(db, "users", user.uid, "books"), {
+        title: title.trim(),
+        coverColor,
+        startDate,
+        studyDays: [...studyDays].sort((a, b) => a - b),
+        target: Number(target),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setFormOpen(false);
+      resetBookForm();
+    } catch (saveError) {
+      console.error("Could not create book:", saveError);
+      setBookError("This book couldn't be saved. Check your connection and Firestore rules, then try again.");
+    } finally {
+      setSavingBook(false);
+    }
+  }
+
+  function toggleStudyDay(day: number) {
+    setStudyDays((current) =>
+      current.includes(day)
+        ? current.filter((value) => value !== day)
+        : [...current, day],
+    );
+  }
+
+  const shellClass = darkMode ? "app-shell dark" : "app-shell";
+
   return (
-    <main className={darkMode ? "app-shell dark" : "app-shell"}>
+    <main className={shellClass}>
       <header className="topbar">
         <a className="wordmark" href="/" aria-label="Stillpoint home">
           <span className="wordmark-mark" aria-hidden="true">s.</span>
           <span>stillpoint</span>
         </a>
-        <button
-          className="theme-toggle"
-          type="button"
-          onClick={() => setDarkMode((current) => !current)}
-          aria-label={`Switch to ${darkMode ? "light" : "dark"} mode`}
-        >
-          <span aria-hidden="true">{darkMode ? "☼" : "☾"}</span>
-          <span className="theme-label">{darkMode ? "Light" : "Dark"} mode</span>
-        </button>
-      </header>
-
-      <section className="welcome-layout" aria-labelledby="welcome-heading">
-        <div className="welcome-copy">
-          <div className="eyebrow"><span /> YOUR PERSONAL STUDY LIBRARY</div>
-          <h1 id="welcome-heading">
-            Small steps,
-            <br />
-            <em>lasting</em> progress.
-          </h1>
-          <p className="intro">
-            A quieter way to keep showing up. Gather your subjects, notice your
-            progress, and make a little room for learning every day.
-          </p>
-          <div className="welcome-rule" />
-          <p className="quote">
-            “Great things are done by a series of small things brought together.”
-            <span>— Vincent van Gogh</span>
-          </p>
-        </div>
-
-        <div className="login-card">
-          <div className="card-ornament" aria-hidden="true">✳</div>
-          {authLoading ? (
-            <div className="loading-state" role="status">Opening your library…</div>
-          ) : user ? (
-            <div className="signed-in">
-              <div className="avatar-wrap">
-                {user.photoURL ? (
-                  <img className="avatar" src={user.photoURL} alt="" />
-                ) : (
-                  <span className="avatar avatar-fallback">{user.displayName?.[0] ?? "S"}</span>
-                )}
-              </div>
-              <p className="card-kicker">WELCOME BACK</p>
-              <h2>Your library is ready.</h2>
-              <p className="card-description">
-                Signed in as <strong>{user.displayName || user.email}</strong>.
-                Your books and study days will live here.
-              </p>
-              <button className="secondary-button" type="button" onClick={handleSignOut}>
-                Sign out
-              </button>
-            </div>
-          ) : (
-            <>
-              <p className="card-kicker">A PLACE TO BEGIN AGAIN</p>
-              <h2>Make it a habit.</h2>
-              <p className="card-description">
-                Sign in to open your personal library and keep your progress
-                safely with you.
-              </p>
-              <button
-                className="google-button"
-                type="button"
-                onClick={handleGoogleSignIn}
-                disabled={!firebaseReady || signInLoading}
-              >
-                <GoogleIcon />
-                <span>{signInLoading ? "Connecting…" : "Continue with Google"}</span>
-                <span className="button-arrow" aria-hidden="true">↗</span>
-              </button>
-              {!firebaseReady && (
-                <p className="config-notice">
-                  Add your Firebase settings to <code>.env.local</code> to enable
-                  sign-in. See the setup steps in the README.
-                </p>
+        <div className="topbar-actions">
+          <button
+            className="theme-toggle"
+            type="button"
+            onClick={() => setDarkMode((current) => !current)}
+            aria-label={`Switch to ${darkMode ? "light" : "dark"} mode`}
+          >
+            <span aria-hidden="true">{darkMode ? "☼" : "☾"}</span>
+            <span className="theme-label">{darkMode ? "Light" : "Dark"} mode</span>
+          </button>
+          {user && (
+            <button className="user-chip" type="button" onClick={handleSignOut}>
+              {user.photoURL ? (
+                <img className="user-chip-avatar" src={user.photoURL} alt="" />
+              ) : (
+                <span className="user-chip-avatar user-chip-fallback">
+                  {user.displayName?.[0] ?? "S"}
+                </span>
               )}
-              {error && <p className="error-message" role="alert">{error}</p>}
-              <p className="privacy-note">
-                <span aria-hidden="true">♧</span> Just your learning, kept private.
-              </p>
-            </>
+              <span className="user-chip-label">Sign out</span>
+            </button>
           )}
         </div>
-      </section>
+      </header>
+
+      {authLoading ? (
+        <div className="loading-state full-loading" role="status">Opening your library…</div>
+      ) : user ? (
+        <section className="bookshelf-page" aria-labelledby="bookshelf-heading">
+          <div className="bookshelf-heading-row">
+            <div>
+              <div className="eyebrow"><span /> YOUR PERSONAL STUDY LIBRARY</div>
+              <h1 id="bookshelf-heading" className="bookshelf-title">
+                A shelf of <em>possibilities.</em>
+              </h1>
+              <p className="bookshelf-subtitle">
+                {user.displayName ? `Welcome back, ${user.displayName.split(" ")[0]}. ` : ""}
+                Every subject has a place to grow.
+              </p>
+            </div>
+            <button className="add-book-button" type="button" onClick={() => {
+              setBookError("");
+              setFormOpen(true);
+            }}>
+              <span aria-hidden="true">+</span> Add a book
+            </button>
+          </div>
+
+          {bookError && !formOpen && <p className="shelf-error" role="alert">{bookError}</p>}
+
+          {booksLoading ? (
+            <div className="loading-state shelf-loading" role="status">Dusting off your books…</div>
+          ) : books.length ? (
+            <div className="shelf-area" aria-label="Your books">
+              <div className="book-grid">
+                {books.map((book) => (
+                  <article className="book-item" key={book.id}>
+                    <button className="book-cover-button" type="button" disabled aria-label={`${book.title}, book details coming soon`}>
+                      <div className="book-cover" style={{ backgroundColor: book.coverColor }}>
+                        <div className="cover-frame">
+                          <span className="cover-kicker">A STUDY IN</span>
+                          <span className="cover-title">{book.title}</span>
+                          <span className="cover-flourish" aria-hidden="true">✳</span>
+                          <span className="cover-start">SINCE {formatShortDate(book.startDate)}</span>
+                          <span className="cover-streak"><span aria-hidden="true">✦</span> 0 day streak</span>
+                        </div>
+                        <span className="book-spine" />
+                      </div>
+                    </button>
+                    <div className="book-meta">
+                      <div className="book-meta-row">
+                        <span>Progress</span>
+                        <span>0 / {book.target}</span>
+                      </div>
+                      <div className="progress-track" role="progressbar" aria-label={`${book.title} progress`} aria-valuenow={0} aria-valuemin={0} aria-valuemax={book.target}>
+                        <span />
+                      </div>
+                      <p className="book-target">Target · {book.target} topics</p>
+                    </div>
+                  </article>
+                ))}
+                <AddBookTile onClick={() => {
+                  setBookError("");
+                  setFormOpen(true);
+                }} />
+              </div>
+              <div className="shelf-plank" aria-hidden="true" />
+            </div>
+          ) : (
+            <div className="empty-shelf">
+              <span className="empty-shelf-icon" aria-hidden="true">✳</span>
+              <h2>Your first book is waiting.</h2>
+              <p>Give a subject its own little corner of your library.</p>
+              <button className="add-book-button empty-add-button" type="button" onClick={() => setFormOpen(true)}>
+                <span aria-hidden="true">+</span> Add your first book
+              </button>
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="welcome-layout" aria-labelledby="welcome-heading">
+          <div className="welcome-copy">
+            <div className="eyebrow"><span /> YOUR PERSONAL STUDY LIBRARY</div>
+            <h1 id="welcome-heading">
+              Small steps,
+              <br />
+              <em>lasting</em> progress.
+            </h1>
+            <p className="intro">
+              A quieter way to keep showing up. Gather your subjects, notice your
+              progress, and make a little room for learning every day.
+            </p>
+            <div className="welcome-rule" />
+            <p className="quote">
+              “Great things are done by a series of small things brought together.”
+              <span>— Vincent van Gogh</span>
+            </p>
+          </div>
+
+          <div className="login-card">
+            <div className="card-ornament" aria-hidden="true">✳</div>
+            <p className="card-kicker">A PLACE TO BEGIN AGAIN</p>
+            <h2>Make it a habit.</h2>
+            <p className="card-description">
+              Sign in to open your personal library and keep your progress
+              safely with you.
+            </p>
+            <button
+              className="google-button"
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={!firebaseReady || signInLoading}
+            >
+              <GoogleIcon />
+              <span>{signInLoading ? "Connecting…" : "Continue with Google"}</span>
+              <span className="button-arrow" aria-hidden="true">↗</span>
+            </button>
+            {!firebaseReady && (
+              <p className="config-notice">
+                Add your Firebase settings to <code>.env.local</code> to enable
+                sign-in. See the setup steps in the README.
+              </p>
+            )}
+            {error && <p className="error-message" role="alert">{error}</p>}
+            <p className="privacy-note">
+              <span aria-hidden="true">♧</span> Just your learning, kept private.
+            </p>
+          </div>
+        </section>
+      )}
 
       <footer className="page-footer">
         <span>ONE PAGE AT A TIME</span>
         <span className="footer-separator">·</span>
         <span>MADE FOR THE LONG WAY</span>
       </footer>
+
+      {formOpen && (
+        <div
+          className="dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !savingBook) setFormOpen(false);
+          }}
+        >
+          <section className="book-dialog" role="dialog" aria-modal="true" aria-labelledby="book-dialog-title">
+            <button className="dialog-close" type="button" onClick={() => setFormOpen(false)} disabled={savingBook} aria-label="Close form">
+              ×
+            </button>
+            <div className="eyebrow"><span /> A NEW VOLUME</div>
+            <h2 id="book-dialog-title">Make room on the shelf.</h2>
+            <p className="dialog-intro">Set up a book for the subject you’re growing.</p>
+            <form className="book-form" onSubmit={handleCreateBook}>
+              <label className="form-field">
+                <span>Book title</span>
+                <input
+                  autoFocus
+                  type="text"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder="e.g. DSA, GATE, NIMCET"
+                  maxLength={48}
+                  required
+                />
+              </label>
+
+              <fieldset className="color-field">
+                <legend>Cover colour</legend>
+                <div className="color-options">
+                  {coverColors.map((color) => (
+                    <button
+                      className={`color-swatch${coverColor === color.value ? " selected" : ""}`}
+                      key={color.value}
+                      type="button"
+                      style={{ backgroundColor: color.value }}
+                      onClick={() => setCoverColor(color.value)}
+                      aria-label={color.name}
+                      aria-pressed={coverColor === color.value}
+                    />
+                  ))}
+                </div>
+              </fieldset>
+
+              <label className="form-field">
+                <span>Start date</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(event) => setStartDate(event.target.value)}
+                  max={localDateString(new Date())}
+                  required
+                />
+              </label>
+
+              <fieldset className="study-days-field">
+                <legend>Study days</legend>
+                <div className="weekday-options">
+                  {weekdays.map((day) => (
+                    <button
+                      className={`weekday-button${studyDays.includes(day.value) ? " selected" : ""}`}
+                      key={day.name}
+                      type="button"
+                      onClick={() => toggleStudyDay(day.value)}
+                      aria-label={day.name}
+                      aria-pressed={studyDays.includes(day.value)}
+                    >
+                      {day.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="field-hint">Unselected days are rest days.</span>
+              </fieldset>
+
+              <label className="form-field">
+                <span>Target topics</span>
+                <input
+                  type="number"
+                  value={target}
+                  onChange={(event) => setTarget(event.target.value)}
+                  min="1"
+                  max="100000"
+                  step="1"
+                  required
+                />
+              </label>
+
+              {bookError && <p className="error-message form-error" role="alert">{bookError}</p>}
+              <button className="submit-book-button" type="submit" disabled={savingBook || studyDays.length === 0}>
+                {savingBook ? "Saving your book…" : "Add to my shelf"}
+                <span aria-hidden="true">↗</span>
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
     </main>
   );
+}
+
+function AddBookTile({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="add-book-tile" type="button" onClick={onClick}>
+      <span className="add-tile-plus" aria-hidden="true">+</span>
+      <span>Add another book</span>
+    </button>
+  );
+}
+
+function localDateString(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatShortDate(dateString: string) {
+  const [year, month, day] = dateString.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    month: "short",
+    year: "numeric",
+  });
 }
 
 function GoogleIcon() {
