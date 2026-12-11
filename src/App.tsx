@@ -16,6 +16,12 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { auth, db, firebaseReady } from "./firebase";
+import {
+  buildMonthlyCalendar,
+  entriesInMonth,
+  formatMonthHeading,
+  shiftMonth,
+} from "./monthlyHeatmap";
 import { calculateStreakStats, formatLocalDate } from "./streaks";
 
 const coverColors = [
@@ -76,7 +82,7 @@ function App() {
   const [authLoading, setAuthLoading] = useState(firebaseReady);
   const [signInLoading, setSignInLoading] = useState(false);
   const [error, setError] = useState("");
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState(true);
   const [books, setBooks] = useState<Book[]>([]);
   const [booksLoading, setBooksLoading] = useState(false);
   const [bookError, setBookError] = useState("");
@@ -100,6 +106,12 @@ function App() {
       setActiveBookId(null);
     });
   }, []);
+
+  useEffect(() => {
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", darkMode ? "#242820" : "#f5f0e5");
+  }, [darkMode]);
 
   useEffect(() => {
     if (!user || !db) {
@@ -555,6 +567,7 @@ function BookInside({
   const [problemsSolved, setProblemsSolved] = useState("0");
   const [codeReference, setCodeReference] = useState("");
   const [notes, setNotes] = useState("");
+  const [heatmapMonth, setHeatmapMonth] = useState(() => localDateString(new Date()).slice(0, 7));
   const today = localDateString(new Date());
   const entriesPath = ["users", user.uid, "books", book.id, "entries"] as const;
   const chaptersPath = ["users", user.uid, "books", book.id, "chapters"] as const;
@@ -921,7 +934,13 @@ function BookInside({
               <span aria-hidden="true">☼</span>
               <p>Rest days are part of the rhythm. Your streak only pauses when a planned study day passes without an entry.</p>
             </div>
-            <Heatmap entries={entries} today={today} startDate={book.startDate} />
+            <Heatmap
+              entries={entries}
+              today={today}
+              startDate={book.startDate}
+              selectedMonth={heatmapMonth}
+              onMonthChange={setHeatmapMonth}
+            />
             {entriesLoading && <p className="subtle-loading" role="status">Gathering your study days…</p>}
             {!entriesLoading && entries.length === 0 && (
               <div className="summary-empty">
@@ -1178,94 +1197,89 @@ function Heatmap({
   entries,
   today,
   startDate,
+  selectedMonth,
+  onMonthChange,
 }: {
   entries: JournalEntry[];
   today: string;
   startDate: string;
+  selectedMonth: string;
+  onMonthChange: (month: string) => void;
 }) {
-  const [year, month, day] = today.split("-").map(Number);
-  const todayDate = new Date(year, month - 1, day);
-  const visibleStart = new Date(todayDate);
-  visibleStart.setDate(visibleStart.getDate() - 364);
-  const [startYear, startMonth, startDay] = startDate.split("-").map(Number);
-  const bookStart = new Date(startYear, startMonth - 1, startDay);
-  if (bookStart > visibleStart) visibleStart.setTime(bookStart.getTime());
-
-  const firstGridDate = new Date(visibleStart);
-  firstGridDate.setDate(firstGridDate.getDate() - firstGridDate.getDay());
-  const entryMap = new Map(entries.map((entry) => [entry.date, entry]));
-  const weeks: Array<Array<{ date: Date; key: string; entry?: JournalEntry; visible: boolean }>> = [];
-  const cursor = new Date(firstGridDate);
-
-  while (cursor <= todayDate) {
-    const week: Array<{ date: Date; key: string; entry?: JournalEntry; visible: boolean }> = [];
-    for (let dayOfWeek = 0; dayOfWeek < 7; dayOfWeek += 1) {
-      const date = new Date(cursor);
-      const key = formatLocalDate(date);
-      week.push({
-        date,
-        key,
-        entry: entryMap.get(key),
-        visible: date >= visibleStart && date <= todayDate,
-      });
-      cursor.setDate(cursor.getDate() + 1);
-    }
-    weeks.push(week);
-  }
-
-  let lastMonth = -1;
-  const monthLabels = weeks.map((week) => {
-    const firstVisibleDay = week.find((cell) => cell.visible)?.date;
-    if (!firstVisibleDay || firstVisibleDay.getMonth() === lastMonth) return "";
-    lastMonth = firstVisibleDay.getMonth();
-    return firstVisibleDay.toLocaleDateString(undefined, { month: "short" });
-  });
+  const monthEntries = entriesInMonth(entries, selectedMonth);
+  const entryMap = new Map(monthEntries.map((entry) => [entry.date, entry]));
+  const weeks = buildMonthlyCalendar(selectedMonth, startDate, today);
+  const monthMinutes = monthEntries.reduce((total, entry) => total + entry.timeSpentMinutes, 0);
+  const canGoPrevious = selectedMonth > startDate.slice(0, 7);
+  const canGoNext = selectedMonth < today.slice(0, 7);
 
   return (
     <section className="heatmap-section" aria-labelledby="heatmap-title">
       <div className="heatmap-heading">
         <div>
-          <h2 id="heatmap-title">A year of showing up</h2>
+          <h2 id="heatmap-title">A month of showing up</h2>
           <p>Each mark is a journal day. Rest days stay quiet.</p>
         </div>
-        <span className="heatmap-period">LAST 365 DAYS</span>
+        <div className="month-switcher" role="group" aria-label="Choose heatmap month">
+          <button
+            className="month-nav-button"
+            type="button"
+            onClick={() => onMonthChange(shiftMonth(selectedMonth, -1))}
+            disabled={!canGoPrevious}
+            aria-label="Previous month"
+          >
+            ‹
+          </button>
+          <strong className="month-title" aria-live="polite">{formatMonthHeading(selectedMonth)}</strong>
+          <button
+            className="month-nav-button"
+            type="button"
+            onClick={() => onMonthChange(shiftMonth(selectedMonth, 1))}
+            disabled={!canGoNext}
+            aria-label="Next month"
+          >
+            ›
+          </button>
+        </div>
       </div>
-      <div className="heatmap-scroll">
-        <div className="heatmap-months" style={{ gridTemplateColumns: `repeat(${weeks.length}, 12px)` }} aria-hidden="true">
-          {monthLabels.map((label, index) => <span key={index}>{label}</span>)}
+      <p className="month-summary">
+        {monthEntries.length} {monthEntries.length === 1 ? "study day" : "study days"}
+        <span aria-hidden="true"> · </span>
+        {formatDuration(monthMinutes)} total
+      </p>
+      <div className="monthly-calendar" role="grid" aria-label={`Study activity for ${formatMonthHeading(selectedMonth)}`}>
+        <div className="monthly-weekday-row" role="row">
+          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((weekday) => (
+            <span role="columnheader" key={weekday}>{weekday}</span>
+          ))}
         </div>
-        <div className="heatmap-body">
-          <div className="heatmap-weekday-labels" aria-hidden="true">
-            <span />
-            <span>Mon</span>
-            <span />
-            <span>Wed</span>
-            <span />
-            <span>Fri</span>
-            <span />
+        {weeks.map((week, weekIndex) => (
+          <div className="monthly-week-row" role="row" key={weekIndex}>
+            {week.map((cell, dayIndex) => {
+              if (!cell) {
+                return <span className="monthly-day monthly-day-empty" role="gridcell" aria-label="No date" key={dayIndex} />;
+              }
+              const entry = entryMap.get(cell.date);
+              const minutes = entry?.timeSpentMinutes ?? 0;
+              const level = !entry ? 0 : minutes >= 120 ? 4 : minutes >= 60 ? 3 : minutes >= 30 ? 2 : 1;
+              const label = entry
+                ? `${formatLongDate(cell.date)} · ${formatDuration(minutes)} studied`
+                : `${formatLongDate(cell.date)} · no entry`;
+              return (
+                <span
+                  className={`monthly-day level-${level}`}
+                  role="gridcell"
+                  aria-label={label}
+                  title={label}
+                  key={cell.date}
+                >
+                  <span>{cell.day}</span>
+                  {entry && <i aria-hidden="true" />}
+                </span>
+              );
+            })}
           </div>
-          <div className="heatmap-weeks" role="img" aria-label="Study activity heatmap for the last 365 days">
-            {weeks.map((week, weekIndex) => (
-              <div className="heatmap-week" key={weekIndex}>
-                {week.map((cell) => {
-                  const minutes = cell.entry?.timeSpentMinutes ?? 0;
-                  const level = !cell.visible || !cell.entry ? 0 : minutes >= 120 ? 4 : minutes >= 60 ? 3 : minutes >= 30 ? 2 : 1;
-                  const label = cell.entry
-                    ? `${formatLongDate(cell.key)} · ${formatDuration(minutes)} studied`
-                    : `${formatLongDate(cell.key)} · no entry`;
-                  return (
-                    <span
-                      className={`heatmap-cell level-${level}${cell.visible ? "" : " heatmap-hidden"}`}
-                      key={cell.key}
-                      title={cell.visible ? label : undefined}
-                      aria-hidden="true"
-                    />
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        </div>
+        ))}
       </div>
       <div className="heatmap-legend" aria-hidden="true">
         <span>Less</span>

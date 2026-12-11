@@ -1,9 +1,9 @@
 # Stillpoint — Progress and consistency tracker
 
 A mobile-first study library for keeping track of subjects, study days, and progress.
-Stages 1–4 provide Firebase Google sign-in, a Firestore-backed bookshelf, journal,
-streaks, chapters, and an activity heatmap. Stage 5 adds offline-ready PWA support
-and Firebase Hosting deployment.
+The tracker includes Firebase Google sign-in, a Firestore-backed bookshelf, journal,
+streaks, chapters, a month-by-month activity heatmap, and offline-ready PWA support.
+The app opens in dark mode; light mode is available from the header.
 
 ## Run locally and set up Firebase
 

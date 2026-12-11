@@ -2,8 +2,8 @@
 
 :root {
   font-family: "Segoe UI", "Helvetica Neue", sans-serif;
-  color: #2e3129;
-  background: #f5f0e5;
+  color: #eee8d8;
+  background: #242820;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -411,29 +411,44 @@ h1 em { color: var(--accent); font-weight: 400; }
 .dark .heatmap-section { background: rgb(255 255 255 / 3%); }
 .heatmap-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; }
 .heatmap-heading h2 { font-size: 21px; }
-.heatmap-period { padding-top: 4px; color: var(--muted); font-size: 9px; letter-spacing: 1.1px; white-space: nowrap; }
-.heatmap-scroll { margin-top: 18px; padding-bottom: 5px; overflow-x: auto; scrollbar-color: #aaa38f transparent; scrollbar-width: thin; }
-.heatmap-months { display: grid; gap: 3px; margin-left: 31px; color: var(--muted); font-size: 9px; }
-.heatmap-months span { min-height: 14px; white-space: nowrap; }
-.heatmap-body { display: flex; gap: 7px; }
-.heatmap-weekday-labels { display: grid; flex: 0 0 24px; grid-template-rows: repeat(7, 12px); gap: 3px; color: var(--muted); font-size: 8px; line-height: 12px; }
-.heatmap-weeks { display: flex; gap: 3px; }
-.heatmap-week { display: grid; grid-template-rows: repeat(7, 12px); gap: 3px; }
-.heatmap-cell, .heatmap-legend i { width: 12px; height: 12px; border: 1px solid rgb(79 84 66 / 8%); background: #e7e4d9; }
-.dark .heatmap-cell, .dark .heatmap-legend i { border-color: rgb(230 233 215 / 7%); background: #393e32; }
-.heatmap-cell.level-1, .heatmap-legend i.level-1 { background: #b7c5a2; }
-.heatmap-cell.level-2, .heatmap-legend i.level-2 { background: #899d75; }
-.heatmap-cell.level-3, .heatmap-legend i.level-3 { background: #617852; }
-.heatmap-cell.level-4, .heatmap-legend i.level-4 { background: #3c573b; }
-.dark .heatmap-cell.level-1, .dark .heatmap-legend i.level-1 { background: #59694c; }
-.dark .heatmap-cell.level-2, .dark .heatmap-legend i.level-2 { background: #788d62; }
-.dark .heatmap-cell.level-3, .dark .heatmap-legend i.level-3 { background: #9caf83; }
-.dark .heatmap-cell.level-4, .dark .heatmap-legend i.level-4 { background: #c4d2ad; }
-.heatmap-cell.heatmap-hidden { visibility: hidden; }
+.month-switcher { display: flex; align-items: center; gap: 8px; }
+.month-title { min-width: 128px; color: var(--ink); font-family: Georgia, "Times New Roman", serif; font-size: 15px; font-weight: 400; text-align: center; }
+.month-nav-button { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--line); color: var(--ink); background: rgb(255 253 247 / 35%); cursor: pointer; font-size: 22px; line-height: 1; }
+.month-nav-button:hover:not(:disabled) { border-color: #839276; color: var(--accent); }
+.month-nav-button:disabled { cursor: not-allowed; opacity: 0.4; }
+.month-nav-button:focus-visible { outline: 2px solid #718466; outline-offset: 2px; }
+.dark .month-nav-button { background: rgb(255 255 255 / 3%); }
+.month-summary { margin: 14px 0 10px; color: var(--muted); font-size: 11px; }
+.monthly-calendar { display: grid; gap: 5px; }
+.monthly-weekday-row, .monthly-week-row { display: grid; gap: 5px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.monthly-weekday-row { padding-bottom: 2px; color: var(--muted); font-size: 9px; text-align: center; }
+.monthly-weekday-row > span { padding: 5px 0; }
+.monthly-day { position: relative; display: flex; min-height: 46px; align-items: flex-start; justify-content: space-between; padding: 6px 7px; border: 1px solid var(--line); color: var(--muted); background: rgb(255 255 255 / 14%); font-size: 11px; }
+.dark .monthly-day { background: rgb(255 255 255 / 3%); }
+.monthly-day-empty { border-color: transparent; background: transparent; }
+.dark .monthly-day-empty { background: transparent; }
+.monthly-day.level-1 { border-color: #aab996; color: #43533b; background: #d3ddc4; }
+.monthly-day.level-2 { border-color: #82966d; color: #34462e; background: #b5c59f; }
+.monthly-day.level-3 { border-color: #617852; color: #fffdf6; background: #7e946d; }
+.monthly-day.level-4 { border-color: #3c573b; color: #fffdf6; background: #526b52; }
+.dark .monthly-day.level-1 { border-color: #59694c; color: #e5eddc; background: #404b38; }
+.dark .monthly-day.level-2 { border-color: #788d62; color: #edf2e7; background: #566849; }
+.dark .monthly-day.level-3 { border-color: #9caf83; color: #1d271b; background: #9caf83; }
+.dark .monthly-day.level-4 { border-color: #c4d2ad; color: #1c2619; background: #c4d2ad; }
+.monthly-day i { width: 6px; height: 6px; align-self: flex-end; border-radius: 50%; background: currentColor; opacity: 0.78; }
 .heatmap-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 12px; color: var(--muted); font-size: 9px; }
 .heatmap-legend span:first-child { margin-right: 3px; }
 .heatmap-legend span:last-child { margin-left: 3px; }
 .heatmap-legend i { display: block; width: 11px; height: 11px; }
+.heatmap-legend i.level-0 { border: 1px solid var(--line); background: transparent; }
+.heatmap-legend i.level-1 { background: #d3ddc4; }
+.heatmap-legend i.level-2 { background: #b5c59f; }
+.heatmap-legend i.level-3 { background: #7e946d; }
+.heatmap-legend i.level-4 { background: #526b52; }
+.dark .heatmap-legend i.level-1 { background: #404b38; }
+.dark .heatmap-legend i.level-2 { background: #566849; }
+.dark .heatmap-legend i.level-3 { background: #9caf83; }
+.dark .heatmap-legend i.level-4 { background: #c4d2ad; }
 
 @media (max-width: 760px) {
   .app-shell { padding: 20px 22px 18px; }
@@ -484,11 +499,13 @@ h1 em { color: var(--accent); font-weight: 400; }
   .chapter-status-select { min-height: 38px; padding: 0 4px; font-size: 10px; }
   .chapter-delete { width: 32px; }
   .heatmap-section { padding: 15px 11px; }
+  .heatmap-heading { flex-direction: column; }
   .heatmap-heading h2 { font-size: 19px; }
-  .heatmap-period { font-size: 8px; letter-spacing: 0.7px; }
-  .heatmap-cell, .heatmap-legend i { width: 11px; height: 11px; }
-  .heatmap-week, .heatmap-weekday-labels { grid-template-rows: repeat(7, 11px); gap: 3px; }
-  .heatmap-months { margin-left: 30px; }
+  .month-switcher { width: 100%; justify-content: space-between; }
+  .month-title { flex: 1; }
+  .monthly-weekday-row, .monthly-week-row { gap: 3px; }
+  .monthly-day { min-height: 38px; padding: 5px 4px; font-size: 10px; }
+  .heatmap-legend i { width: 10px; height: 10px; }
   .dialog-backdrop { align-items: end; padding: 0; }
   .book-dialog { width: 100%; max-height: min(850px, 92dvh); padding: 32px 25px max(24px, env(safe-area-inset-bottom)); border-right: 0; border-bottom: 0; border-left: 0; }
 }
